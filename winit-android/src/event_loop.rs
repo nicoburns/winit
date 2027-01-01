@@ -42,6 +42,9 @@ static HAS_FOCUS: AtomicBool = AtomicBool::new(true);
 /// The theme of the last configuration, as encoded by `encode_theme`.
 static THEME: AtomicU8 = AtomicU8::new(0);
 
+/// The theme set by `Window::set_theme`, as encoded by `encode_theme`.
+static THEME_OVERRIDE: AtomicU8 = AtomicU8::new(0);
+
 fn encode_theme(theme: Option<Theme>) -> u8 {
     match theme {
         None => 0,
@@ -50,12 +53,20 @@ fn encode_theme(theme: Option<Theme>) -> u8 {
     }
 }
 
-fn cached_theme() -> Option<Theme> {
-    match THEME.load(Ordering::Relaxed) {
+fn decode_theme(theme: u8) -> Option<Theme> {
+    match theme {
         1 => Some(Theme::Light),
         2 => Some(Theme::Dark),
         _ => None,
     }
+}
+
+fn cached_theme() -> Option<Theme> {
+    decode_theme(THEME.load(Ordering::Relaxed))
+}
+
+fn theme_override() -> Option<Theme> {
+    decode_theme(THEME_OVERRIDE.load(Ordering::Relaxed))
 }
 
 /// The theme of the night mode in the activity's configuration.
@@ -299,6 +310,7 @@ impl EventLoop {
                     let theme = read_theme(&self.android_app);
                     let old = THEME.swap(encode_theme(theme), Ordering::Relaxed);
                     if old != encode_theme(theme)
+                        && theme_override().is_none()
                         && let Some(theme) = theme
                     {
                         let event = event::WindowEvent::ThemeChanged(theme);
@@ -958,6 +970,8 @@ impl Window {
             _ => panic!("Unknown WindowType"),
         }
 
+        THEME_OVERRIDE.store(encode_theme(window_attrs.preferred_theme), Ordering::Relaxed);
+
         // FIXME this ignores the rest of the requested window attributes
 
         Ok(Self {
@@ -1199,10 +1213,12 @@ impl CoreWindow for Window {
         Err(NotSupportedError::new("set_cursor_hittest is not supported").into())
     }
 
-    fn set_theme(&self, _theme: Option<Theme>) {}
+    fn set_theme(&self, theme: Option<Theme>) {
+        THEME_OVERRIDE.store(encode_theme(theme), Ordering::Relaxed);
+    }
 
     fn theme(&self) -> Option<Theme> {
-        cached_theme()
+        theme_override().or_else(cached_theme)
     }
 
     fn set_content_protected(&self, _protected: bool) {}
